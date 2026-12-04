@@ -80,29 +80,78 @@ def test_git_branch_commit_clean(git_repo):
         ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True
     ).stdout.strip()
     ctx = _ctx(git_repo)
-    assert run_check({"kind": "git_branch", "branch": branch}, ctx).verdict == PASS
-    assert run_check({"kind": "git_branch", "branch": "nope"}, ctx).verdict == FAIL
-    assert run_check({"kind": "git_commit", "commit": head}, ctx).verdict == PASS
-    assert run_check({"kind": "git_commit", "commit": "deadbeef"}, ctx).verdict == FAIL
-    assert run_check({"kind": "git_clean"}, ctx).verdict == PASS
+    assert run_check({"kind": "git_branch", "branch": branch, "cwd": str(git_repo)}, ctx).verdict == PASS
+    assert run_check({"kind": "git_branch", "branch": "nope", "cwd": str(git_repo)}, ctx).verdict == FAIL
+    assert run_check({"kind": "git_commit", "commit": head, "cwd": str(git_repo)}, ctx).verdict == PASS
+    assert run_check({"kind": "git_commit", "commit": "deadbeef", "cwd": str(git_repo)}, ctx).verdict == FAIL
+    assert run_check({"kind": "git_clean", "cwd": str(git_repo)}, ctx).verdict == PASS
     # A modification to a tracked file is a real change to what was committed.
     (git_repo / "f.txt").write_text("2")
-    assert run_check({"kind": "git_clean"}, ctx).verdict == FAIL
+    assert run_check({"kind": "git_clean", "cwd": str(git_repo)}, ctx).verdict == FAIL
 
     # An untracked file (a build artifact, a log, the ledger's own database) is not a change to
     # what was committed. It is reported, but it must not invalidate the assumption by default.
     subprocess.run(["git", "checkout", "--", "f.txt"], cwd=git_repo, check=True, capture_output=True)
     (git_repo / "artifact.log").write_text("noise")
-    clean = run_check({"kind": "git_clean"}, ctx)
+    clean = run_check({"kind": "git_clean", "cwd": str(git_repo)}, ctx)
     assert clean.verdict == PASS, clean.detail
     assert "artifact.log" in (clean.observed or {}).get("untracked", [])
     # ...unless the caller asks for untracked files to count.
-    assert run_check({"kind": "git_clean", "include_untracked": True}, ctx).verdict == FAIL
+    assert run_check({"kind": "git_clean", "cwd": str(git_repo), "include_untracked": True}, ctx).verdict == FAIL
 
 
-def test_git_outside_repo_is_error(tmp_path):
-    # Not a git repository: we cannot obtain evidence, so ERROR (never FAIL).
-    assert run_check({"kind": "git_clean"}, _ctx(tmp_path)).verdict == ERROR
+def test_git_outside_repo_is_error():
+    # A directory with no repository at or above it: we cannot obtain evidence, so ERROR
+    # (never FAIL), and the detail names the target rather than echoing raw git stderr.
+    # Under /tmp, not tmp_path: pytest's tmp_path lives inside <hermes home>, which is itself a
+    # git repository, so walking up from it legitimately finds *a* repo. `/tmp` is repo-free.
+    import tempfile
+
+    outside = Path(tempfile.mkdtemp(prefix="ledger-no-repo-", dir="/tmp"))
+    try:
+        result = run_check({"kind": "git_clean", "cwd": str(outside)}, _ctx(outside))
+        assert result.verdict == ERROR
+        assert result.observed.get("error_code") == "no_repo"
+        assert "no git repository discoverable" in result.detail
+        assert "fatal:" not in result.detail
+    finally:
+        outside.rmdir()
+
+
+# --- git: a check with no target must say so, not guess ---------------------------------------
+@pytest.mark.parametrize("kind", ["git_branch", "git_commit", "git_clean"])
+def test_git_without_cwd_is_explicit_error_not_a_wrong_repo(kind, git_repo):
+    """No `cwd` means unrunnable, even when the process cwd and the context root ARE a repo.
+
+    Before this rule, `spec.get("cwd", ".")` fell through to `ctx.resolve(".")`, so the check read
+    whichever repository happened to enclose the process — and a `HEAD differs` from that unrelated
+    repository was stored as a contradiction. The context here is deliberately pointed at a real
+    repository: if the check used it, the result would be PASS or FAIL instead of ERROR.
+    """
+    spec = {"kind": kind}
+    if kind == "git_branch":
+        spec["branch"] = "main"
+    elif kind == "git_commit":
+        spec["commit"] = "deadbeef"
+
+    result = run_check(spec, _ctx(git_repo))
+    assert result.verdict == ERROR, f"{kind} guessed a repository instead of refusing"
+    assert result.observed.get("error_code") == "missing_cwd"
+    assert "assumption carries no cwd; git checks cannot run" in result.detail
+    assert "fatal:" not in result.detail, "raw git stderr must not stand in for a missing field"
+
+
+def test_git_target_can_be_repo_or_path_as_well_as_cwd(git_repo):
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True
+    ).stdout.strip()
+    ctx = _ctx(git_repo)
+    # `repo` names the repository directly.
+    assert run_check({"kind": "git_commit", "commit": head, "repo": str(git_repo)}, ctx).verdict == PASS
+    # `path` may name a file inside it; the repository is found by walking up from that file.
+    inside = git_repo / "f.txt"
+    assert run_check({"kind": "git_commit", "commit": head, "path": str(inside)}, ctx).verdict == PASS
+
 
 
 # --- git: repository configuration must not execute code --------------------------------------
@@ -149,7 +198,7 @@ def test_git_status_does_not_run_repository_fsmonitor(tmp_path):
     repo = _init_git_repo(tmp_path / "repo")
     _set_fsmonitor_program(repo, f'#!/bin/sh\necho ran >> "{marker}"\necho 1\n')
 
-    result = run_check({"kind": "git_clean"}, _ctx(repo))
+    result = run_check({"kind": "git_clean", "cwd": str(repo)}, _ctx(repo))
     assert result.verdict == PASS, result.detail
     assert not marker.exists(), "the repository-configured fsmonitor program must not execute"
 
@@ -167,7 +216,7 @@ def test_git_status_fsmonitor_guard_is_load_bearing(tmp_path, monkeypatch):
     import ledger.verifiers as verifiers
 
     monkeypatch.setattr(verifiers, "_GIT_CONFIG_OVERRIDES", ())
-    result = run_check({"kind": "git_clean"}, _ctx(repo))
+    result = run_check({"kind": "git_clean", "cwd": str(repo)}, _ctx(repo))
     assert result.verdict == PASS, result.detail
     assert marker.exists(), "with the override removed git is expected to run the configured program"
 
@@ -188,7 +237,7 @@ def test_git_child_environment_is_isolated_from_the_host(git_repo, monkeypatch):
         recorded["argv"] = argv
         return subprocess.run(argv, **kwargs)
 
-    assert run_check({"kind": "git_clean"}, _ctx(git_repo, runner=observing_runner)).verdict == PASS
+    assert run_check({"kind": "git_clean", "cwd": str(git_repo)}, _ctx(git_repo, runner=observing_runner)).verdict == PASS
     child_env = recorded["env"]
     assert child_env == minimal_env()
     assert "LEDGER_SECRET_CANARY" not in child_env
@@ -210,7 +259,7 @@ def test_git_child_environment_seen_by_spawned_program(tmp_path, monkeypatch):
 
     # Run the program to sample the git child's environment (the override is restored afterwards).
     monkeypatch.setattr(verifiers, "_GIT_CONFIG_OVERRIDES", ())
-    assert run_check({"kind": "git_clean"}, _ctx(repo)).verdict == PASS
+    assert run_check({"kind": "git_clean", "cwd": str(repo)}, _ctx(repo)).verdict == PASS
     assert observed.exists(), "the observation program did not run; isolation cannot be asserted"
 
     child_env = dict(

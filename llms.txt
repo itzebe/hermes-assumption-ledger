@@ -193,7 +193,8 @@ Reproduce: `python -m pytest -q`. Full detail: docs/TESTING.md.
 
 ## Known limitations
 
-- `CheckContext.cwd` is accepted but not read; use the check spec's `cwd`.
+- `CheckContext.cwd` is accepted but not read; git checks take their repository from the check
+  spec's `cwd`/`repo`/`workdir`/`path` and return `error` (never `fail`) when none is given.
 - No git tags or releases; the official catalog selects one immutable commit. The plugin's default
   branch (`main`) is mutable and currently reports 0.2.2; the catalog YAML is the authoritative
   source for the exact reviewed commit.

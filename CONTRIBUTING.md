@@ -70,7 +70,7 @@ worth protecting.
 ## Running the tests
 
 ```bash
-python -m pytest -q                    # 303 passed, ~2s
+python -m pytest -q                    # 313 passed, 1 skipped, ~6s
 python -m pytest -x                    # stop at first failure
 python -m pytest tests/test_frozen_oracles.py -v
 ```
@@ -187,7 +187,7 @@ code.
 
 1. Read [docs/VERIFICATION_AND_SAFETY.md](docs/VERIFICATION_AND_SAFETY.md#the-critical-invariant)
    first. It documents the rule and its rationale.
-2. Run the full suite. Expect all 303 to pass (1 skipped on a bare checkout).
+2. Run the full suite. Expect all 312 to pass (1 skipped on a bare checkout).
 3. **Verify your change is actually tested.** Revert it and confirm a test fails. A test that
    passes both before and after proves nothing. The two known regressions are recorded in
    [docs/TESTING.md](docs/TESTING.md#verifying-a-test-is-non-vacuous):
@@ -223,7 +223,7 @@ message or the pull request description.
 
 1. Branch from `main`. Do not commit to `main` directly.
 2. Keep the change focused. A bug fix and a refactor are two pull requests.
-3. Run the suite: `python -m pytest -q`. It must be **303 passed, 1 skipped** (plus whatever you add).
+3. Run the suite: `python -m pytest -q`. It must be **313 passed, 1 skipped** (plus whatever you add).
 4. Run the validator if you have Hermes: `hermes plugins validate .` — 15/15, zero warnings.
 5. If you changed the manifest, confirm `hermes plugins doctor .` still reports **6 tools, 4 hooks**
    (or the new correct count).
@@ -240,7 +240,7 @@ These are real, documented, and open. Each is recorded in
 
 | Issue | Difficulty | Note |
 | --- | --- | --- |
-| [KI-2](CHANGELOG.md#ki-2-checkcontextcwd-is-accepted-but-never-read) — `CheckContext.cwd` unused | Low | Either use it as the default for spec `cwd`, or remove the parameter. Either is a behaviour change. |
+| [KI-2](CHANGELOG.md#ki-2-checkcontextcwd-is-accepted-but-never-read) — `CheckContext.cwd` unused | Low | Still accepted and unread. Git checks now require a repository target in the spec and error explicitly without one. |
 | [KI-4](CHANGELOG.md#ki-4-no-git-tags-or-releases) — no tags | Trivial | Tag `v0.2.2` at the pinned commit. |
 | [KI-5](CHANGELOG.md#ki-5-no-continuous-integration) — no CI | Low | Add the workflow sketched in `docs/TESTING.md`. High value: nothing currently enforces the suite. |
 | [KI-9](CHANGELOG.md#ki-9-the-database-is-unencrypted-and-has-no-integrity-protection) — no encryption | Hard | Out of scope for a stdlib-only plugin, but a documented threat model is not. |

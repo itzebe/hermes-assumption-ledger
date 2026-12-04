@@ -347,8 +347,8 @@ def _engine_or_error():
 def tool_assumption_record(args: Dict[str, Any], **kwargs: Any) -> str:
     """Record an explicit assumption with a deterministic check."""
     engine, err = _engine_or_error()
-    if err:
-        return json.dumps(err)
+    if engine is None or err:
+        return json.dumps(err or {"error": "ledger engine unavailable"})
     statement = (args.get("statement") or "").strip()
     check = args.get("check")
     if not statement:
@@ -362,7 +362,17 @@ def tool_assumption_record(args: Dict[str, Any], **kwargs: Any) -> str:
         )
     except Exception as exc:
         return json.dumps({"error": f"could not record: {exc}"})
-    return json.dumps({"id": asm.id, "status": asm.status, "statement": asm.statement})
+    response: Dict[str, Any] = {"id": asm.id, "status": asm.status, "statement": asm.statement}
+    # Tell the recorder now, not at check time, when a git check names no repository. The record is
+    # still stored (dropping an agent's stated belief is worse), but it must not look checkable.
+    if str(check.get("kind") or "").startswith("git_"):
+        from .ledger.verifiers import git_check_problem
+
+        problem = git_check_problem(check, engine.ctx)
+        if problem:
+            response["warning"] = problem
+            response["unverifiable"] = True
+    return json.dumps(response)
 
 
 def tool_assumption_check(args: Dict[str, Any], **kwargs: Any) -> str:

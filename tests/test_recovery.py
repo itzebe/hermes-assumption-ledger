@@ -340,3 +340,50 @@ def test_a_definitive_failure_still_invalidates(engine, tmp_path):
     asm = _record(engine, "the file absent.txt exists", "absent.txt", tmp_path)
     engine.verify(asm.id)
     assert engine.store.get_assumption(asm.id).status == INVALIDATED
+
+
+def test_unrunnable_git_check_never_lands_as_invalidated_or_dropped(engine, tmp_path):
+    """A git check with no target must not manufacture INVALIDATED, and must never DROP.
+
+    Before this rule the check resolved `.` against the context root, read whichever repository
+    enclosed the process, and stored its `HEAD differs` as a contradiction. An unrunnable check
+    now says so: a record with no evidence stays UNVERIFIED, and one that was VALID degrades to
+    STALE (the evidence exists, it just cannot be refreshed). DROPPED is only ever a user act.
+    """
+    import subprocess
+
+    missing = {"kind": "git_commit", "commit": "deadbeef"}
+    fresh = engine.add_assumption("HEAD is at commit deadbeef", missing)
+    out = engine.verify(fresh.id)
+    assert out["verdict"] == "error"
+    assert out["observed"].get("error_code") == "missing_cwd"
+    assert out["status"] == UNVERIFIED
+    assert out["status"] not in (INVALIDATED, DROPPED)
+    assert engine.store.evidence_for(fresh.id)[0].verdict == "error"
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (("init", "-q"), ("config", "user.email", "t@t.t"), ("config", "user.name", "t")):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "f.txt").write_text("1")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "first"], cwd=repo, check=True, capture_output=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+    ).stdout.strip()
+
+    green = engine.add_assumption(
+        f"HEAD is at commit {head[:7]}",
+        {"kind": "git_commit", "commit": head[:7], "cwd": str(repo)},
+    )
+    assert engine.verify(green.id)["status"] == VALID
+
+    # The same record loses its target: the next check cannot run at all.
+    asm = engine.store.get_assumption(green.id)
+    asm.check = {"kind": "git_commit", "commit": head[:7]}
+    engine.store.save_assumption(asm)
+    out = engine.verify(green.id)
+    assert out["verdict"] == "error"
+    assert out["status"] == "STALE", "VALID evidence cannot be refreshed -> STALE, not a contradiction"
+    assert out["status"] not in (INVALIDATED, DROPPED)
+    assert [e.verdict for e in engine.store.evidence_for(green.id) if e.verdict == "fail"] == []

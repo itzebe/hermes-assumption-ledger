@@ -36,6 +36,36 @@ All four version strings (`plugin.yaml`, `pyproject.toml`, `__init__.py`, `ledge
 `0.2.2` and agree. `tests/test_config.py::test_versions_agree_everywhere` fails if they diverge
 again.
 
+## [Unreleased] — git checks refuse to guess a repository
+
+Behaviour change in the git verifiers. The version string stays `0.2.2`.
+
+### Fixed
+
+- **A git check with no repository target can no longer masquerade as a verdict.** `cwd` used to
+  default to `"."` and resolve against `CheckContext.root`, so an assumption recorded without a
+  target read whichever repository enclosed the process. With no enclosing repository the result
+  was raw `fatal: not a git repository` stderr; with one — often an unrelated repository — the
+  result was `HEAD differs`, stored as `INVALIDATED`. In the live ledger all 20 `git_commit`
+  assumptions and both `git_branch` assumptions carried no target, so none was checkable and the
+  contradictory ones were "disproved" by a repository they were never about.
+- **`git_*` resolves its repository from the spec only** — `cwd`, `repo`, `workdir`, or `path`
+  (walking up from a file to the repository root) — and returns `error` with
+  `observed.error_code == "missing_cwd"` or `"no_repo"` when it cannot. The detail names the
+  missing field. It never falls back to the process working directory or `CheckContext.root`.
+- **`assumption_record` warns at record time** when a git check names no repository (`warning`,
+  `unverifiable: true`), so the gap surfaces before the first check rather than after.
+- **`error` still cannot become `INVALIDATED` or `DROPPED`**, now asserted for this path: a fresh
+  record stays `UNVERIFIED`, a previously `VALID` one degrades to `STALE`, and no `fail` evidence
+  row is written.
+
+### Tests
+
+- 313 passed, 1 skipped. New negative controls: a target-less check stays `ERROR` even when the
+  context root and the process cwd are a real repository; a directory with no repository names
+  itself and never echoes `fatal:`; `repo` and `path` resolve; and the engine asserts
+  `UNVERIFIED`/`STALE` for the unrunnable path, never `INVALIDATED`/`DROPPED`.
+
 ## [Unreleased] — documentation accuracy: release metadata and catalog reference
 
 Documentation and discoverability only. **No production code changed**, and the version string
@@ -328,15 +358,17 @@ State as of `0.2.2`. Issues fixed in `0.2.0` are listed first so the review trai
 
 ### KI-2: `CheckContext.cwd` is accepted but never read
 
-`CheckContext.__init__` stores `self.cwd`, and nothing reads it. Git and command checks resolve
-their working directory from `spec.get("cwd", ".")` **against `CheckContext.root`**.
+`CheckContext.__init__` stores `self.cwd`, and nothing reads it. Checks take their directory from
+the check spec: git checks from `cwd`/`repo`/`workdir`/`path`, command checks from `cwd`.
 
-**Impact:** passing `CheckContext(cwd=...)` has no effect. Verified: a nonexistent `cwd` produces
-identical results to a valid one. Under Hermes the adapter passes `root == cwd`, so the distinction
-is invisible in the default path — but an embedder setting only `cwd` will be surprised.
+**Impact:** passing `CheckContext(cwd=...)` has no effect. Under Hermes the adapter passes
+`root == cwd`, so the distinction is invisible in the default path — but an embedder setting only
+`cwd` will be surprised.
 
-**Workaround:** set `cwd` in the check spec:
-`{"kind": "git_branch", "branch": "main", "cwd": "/path/to/repo"}`.
+**Workaround, now a requirement for git checks:** set `cwd` in the check spec:
+`{"kind": "git_branch", "branch": "main", "cwd": "/path/to/repo"}`. A git check without a target
+returns `error` with `observed.error_code == "missing_cwd"`; it is never treated as a `fail` and
+never falls back to the process working directory.
 
 ### KI-4: No git tags or releases
 

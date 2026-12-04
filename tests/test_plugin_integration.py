@@ -132,6 +132,32 @@ def test_tool_handlers_reject_bad_input(plugin):
     assert "error" in json.loads(ctx.tools["assumption_decide"]["handler"]({"statement": "x", "depends_on": "nope"}))
 
 
+def test_record_tells_the_agent_when_a_git_check_cannot_run(plugin, tmp_path):
+    """The gap must surface when the assumption is recorded, not on the first check.
+
+    A target-less git check is still stored — dropping a stated belief would be worse — but the
+    response says `unverifiable` and names the missing field. With a repository in the spec there
+    is nothing to warn about.
+    """
+    ctx = RecordingContext()
+    plugin.register(ctx)
+    record = ctx.tools["assumption_record"]["handler"]
+
+    warned = json.loads(record({
+        "statement": "HEAD is at commit 6fcaf89",
+        "check": {"kind": "git_commit", "commit": "6fcaf89"},
+    }))
+    assert warned["status"] == "UNVERIFIED"
+    assert warned["unverifiable"] is True
+    assert "assumption carries no cwd" in warned["warning"]
+
+    resolved = json.loads(record({
+        "statement": "HEAD is at commit 1234567",
+        "check": {"kind": "git_commit", "commit": "1234567", "cwd": str(tmp_path)},
+    }))
+    assert "warning" not in resolved and "unverifiable" not in resolved
+
+
 def test_post_llm_call_captures_and_pre_llm_reinjects(plugin):
     ctx = RecordingContext()
     plugin.register(ctx)

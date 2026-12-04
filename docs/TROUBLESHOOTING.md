@@ -316,17 +316,23 @@ If the resolved path is wrong, record a corrected assumption with an explicit pa
 
 ### A note on git checks and `cwd`
 
-Git and command checks resolve their directory from `spec.get("cwd", ".")` **against
-`CheckContext.root`**. The context's own `cwd` field is stored but never read — setting
-`CheckContext(cwd=...)` has no effect on any check. If you need a git check against a specific
-directory, set `cwd` **in the check spec**:
+A git check must name its repository. Set `cwd` (or `repo`, `workdir`, or `path`) **in the check
+spec**:
 
 ```json
 {"kind": "git_branch", "branch": "main", "cwd": "/path/to/repo"}
 ```
 
-This is a real implementation detail, verified by testing that a nonexistent `ctx.cwd` produces
-identical results. See [CONFIGURATION.md](CONFIGURATION.md#git) for the check fields.
+There is no fallback to the process working directory or to `CheckContext.root`. A check without a
+target returns `error` reading `assumption carries no cwd; git checks cannot run`, with
+`observed.error_code == "missing_cwd"`; a target directory with no repository above it returns
+`error` with `error_code == "no_repo"`. Neither is ever a `fail`, and neither can move an
+assumption to `INVALIDATED`.
+
+The earlier behaviour defaulted `cwd` to `"."` and resolved it against `root`, so a check recorded
+without a target read whichever repository enclosed the process. That is how a ledger of
+assumptions about one repository came to be "verified" against another — and why the fix is an
+explicit error rather than a smarter default. See [CONFIGURATION.md](CONFIGURATION.md#git).
 
 ## Everything is STALE
 

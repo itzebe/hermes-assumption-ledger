@@ -174,6 +174,74 @@ def check_file_hash(spec: Dict[str, Any], ctx: CheckContext) -> CheckResult:
 # config, and the child gets the minimal environment so no host variable can influence git either.
 _GIT_CONFIG_OVERRIDES = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 
+# Fields that may name the repository a git check reads, in priority order. ``path`` may point at
+# a file inside the repository; the others name a directory.
+_GIT_TARGET_FIELDS = ("cwd", "repo", "workdir", "path")
+
+
+def git_workspace(spec: Dict[str, Any], ctx: CheckContext):
+    """Locate the repository a git check should read.
+
+    The target comes from the check spec only: ``cwd`` or ``repo`` (a directory), ``workdir``, or
+    ``path`` (a file or directory inside the repository). There is deliberately **no** fallback to
+    ``CheckContext.root`` or to the process working directory. An implicit target is how every
+    recorded assumption came to be checked against whatever directory the process happened to be
+    in: sometimes that produced raw ``fatal: not a git repository`` stderr, and sometimes it
+    silently read a *different* repository and reported ``HEAD differs`` — an unrunnable check
+    wearing the costume of a disproof.
+
+    Returns ``(repo_root, error_code, detail)``. ``repo_root`` is ``None`` when the check cannot
+    run; ``error_code`` is ``"missing_cwd"`` when the spec names no target at all, or ``"no_repo"``
+    when it names a directory with no repository at or above it.
+    """
+    field = "cwd"
+    value = None
+    for name in _GIT_TARGET_FIELDS:
+        candidate = spec.get(name)
+        if isinstance(candidate, str) and candidate.strip():
+            field, value = name, candidate.strip()
+            break
+    if value is None:
+        return None, "missing_cwd", (
+            "assumption carries no cwd; git checks cannot run — record the check with "
+            '"cwd": "/path/to/repo" (or "repo"/"path")'
+        )
+    start = ctx.resolve(value)
+    if field == "path":
+        try:
+            if start.is_file():
+                start = start.parent
+        except OSError:
+            pass
+    try:
+        start = start.resolve()
+    except OSError:
+        pass
+    current = start
+    while True:
+        try:
+            if (current / ".git").exists():
+                return current, None, None
+        except OSError:
+            pass
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return None, "no_repo", (
+        f"no git repository discoverable from {start} ({field}={value!r}); git checks cannot run"
+    )
+
+
+def git_check_problem(spec: Dict[str, Any], ctx: CheckContext) -> Optional[str]:
+    """Why a git check cannot run, or ``None`` when its target resolves to a repository.
+
+    Exposed so a record-time caller can tell the agent immediately that the assumption it just
+    recorded is unverifiable, instead of leaving the discovery to a later check.
+    """
+    repo, _code, detail = git_workspace(spec, ctx)
+    return None if repo is not None else detail
+
 
 def _run_git(ctx: CheckContext, args: list, cwd: Path, timeout: float):
     try:
@@ -200,8 +268,10 @@ def check_git_branch(spec: Dict[str, Any], ctx: CheckContext) -> CheckResult:
     expected = spec.get("branch")
     if not expected:
         return _unknown("branch is required")
-    cwd = ctx.resolve(spec.get("cwd", "."))
-    out, err = _run_git(ctx, ["rev-parse", "--abbrev-ref", "HEAD"], cwd, ctx.default_timeout)
+    repo, code, detail = git_workspace(spec, ctx)
+    if repo is None:
+        return _unknown(detail, error_code=code)
+    out, err = _run_git(ctx, ["rev-parse", "--abbrev-ref", "HEAD"], repo, ctx.default_timeout)
     if out is None:
         return _unknown(err or "git unavailable")
     if out == expected:
@@ -213,8 +283,10 @@ def check_git_commit(spec: Dict[str, Any], ctx: CheckContext) -> CheckResult:
     expected = (spec.get("commit") or "").lower()
     if not expected:
         return _unknown("commit is required")
-    cwd = ctx.resolve(spec.get("cwd", "."))
-    out, err = _run_git(ctx, ["rev-parse", "HEAD"], cwd, ctx.default_timeout)
+    repo, code, detail = git_workspace(spec, ctx)
+    if repo is None:
+        return _unknown(detail, error_code=code)
+    out, err = _run_git(ctx, ["rev-parse", "HEAD"], repo, ctx.default_timeout)
     if out is None:
         return _unknown(err or "git unavailable")
     actual = out.lower()
@@ -231,10 +303,12 @@ def check_git_clean(spec: Dict[str, Any], ctx: CheckContext) -> CheckResult:
     so only tracked modifications invalidate unless the caller opts in with
     ``include_untracked: true``. The untracked list is always returned as observed evidence.
     """
-    cwd = ctx.resolve(spec.get("cwd", "."))
+    repo, code, detail = git_workspace(spec, ctx)
+    if repo is None:
+        return _unknown(detail, error_code=code)
     # ``--no-optional-locks`` stops git taking the optional index lock, so a read-only status check
     # cannot leave a lock behind or be perturbed by another git process holding one.
-    out, err = _run_git(ctx, ["--no-optional-locks", "status", "--porcelain"], cwd, ctx.default_timeout)
+    out, err = _run_git(ctx, ["--no-optional-locks", "status", "--porcelain"], repo, ctx.default_timeout)
     if out is None:
         return _unknown(err or "git unavailable")
     lines = [line for line in out.splitlines() if line.strip()]

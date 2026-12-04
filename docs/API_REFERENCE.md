@@ -461,7 +461,7 @@ from ledger.verifiers import run_check, CheckContext, SUPPORTED_KINDS
 | Parameter | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `root` | path-like | `None` | Base for relative paths. `None` means paths resolve as-is. |
-| `cwd` | path-like | `os.getcwd()` | Working directory for git and command checks. |
+| `cwd` | path-like | `os.getcwd()` | Accepted and stored, but not read by any check. Git checks take their repository from the check spec (`cwd`/`repo`/`workdir`/`path`). |
 | `http_get` | callable | `None` | Replaces the HTTP client. Called as `getter(url, timeout)`. |
 | `runner` | callable | `subprocess.run` | Replaces the process runner. |
 | `env` | dict | `os.environ` | Source for `env_set`. |

@@ -79,18 +79,28 @@ Example:
 
 ### Git
 
-All git checks accept `cwd` (default `"."`, resolved against `root`) and use `ctx.default_timeout`.
+A git check must name the repository it reads. Use `cwd` or `repo` (a directory), `workdir`, or
+`path` (a file or directory inside the repository — the repository is found by walking up from it).
+The first one present wins, in that order. All git checks use `ctx.default_timeout`.
+
+There is deliberately **no default**: a git check with none of those fields cannot run and returns
+`error` with `observed.error_code == "missing_cwd"` and a detail that says so. It never falls back
+to the process working directory or to `CheckContext.root`, because doing so silently checked
+whichever repository happened to enclose the process — and a `HEAD differs` read from an unrelated
+repository is indistinguishable from a real contradiction. A target directory with no repository at
+or above it returns `error` with `error_code == "no_repo"`.
 
 | Kind | Field | Type | Required | Notes |
 | --- | --- | --- | --- | --- |
 | `git_branch` | `branch` | string | yes | Exact match against `git rev-parse --abbrev-ref HEAD`. |
 | `git_commit` | `commit` | string | yes | Matched with `startswith`, so a short SHA works. |
 | `git_clean` | `include_untracked` | bool | no | Default `false`. When `false`, untracked files are reported in `observed.untracked` but do not fail the check. |
+| all | `cwd` / `repo` / `workdir` / `path` | string | **one of them** | The repository to read. Relative paths resolve against `root`. |
 
 Example:
 
 ```json
-{"kind": "git_clean", "cwd": ".", "include_untracked": false}
+{"kind": "git_clean", "cwd": "/home/me/project", "include_untracked": false}
 ```
 
 ### Environment

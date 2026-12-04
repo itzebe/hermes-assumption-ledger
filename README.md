@@ -293,9 +293,12 @@ matches what was registered. `hermes plugins doctor` reports 6 tools and 4 hooks
 Documented in full across [docs/](docs/) and
 [CHANGELOG.md](CHANGELOG.md#known-issues). The ones most likely to matter:
 
-- **`CheckContext.cwd` is unused.** Git and command checks resolve their directory from the check
-  spec's `cwd` against `CheckContext.root`. The context's own `cwd` field is accepted, stored, and
-  never read — a nonexistent `cwd` produces identical results.
+- **Git checks must name their repository.** `git_*` accepts `cwd`, `repo`, `workdir` or `path`;
+  without one the check is an explicit `error` (`observed.error_code == "missing_cwd"`) rather than
+  a guess at the process working directory. The old default of `"."` meant a check could silently
+  read whichever repository enclosed the process and report its `HEAD differs` as a contradiction.
+- **`CheckContext.cwd` is unused.** Checks take their directory from the check spec; the context's
+  own `cwd` field is accepted, stored, and never read.
 - **No tags or releases.** `v0.2.2` exists only as a version string in the manifest and modules; the
   official catalog selects one immutable commit, and the catalog YAML is the authoritative source for
   its SHA. The default branch (`main`) is mutable and currently also reports `0.2.2` — the catalog
